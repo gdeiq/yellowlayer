@@ -18,6 +18,7 @@ struct ClientSession {
     char             assigned_ip[32];
     char             host_ip[INET_ADDRSTRLEN];
     uint16_t         host_port;
+    uint16_t         local_port;
     struct AwgParams params;
 };
 
@@ -34,11 +35,20 @@ static int client_negotiate(const char *b64, struct ClientSession *s) {
     }
     printf("[*] Mediator %s:%d\n", med_ip, med_port);
 
+ int picked = os_find_free_udp_port(PORT, AWG_LOCAL_PORT, CONTROL_PORT);
+    if (picked <= 0) {
+        fprintf(stderr, "[!] Failed to find a free local UDP port.\n");
+        return -1;
+    }
+    s->local_port = (uint16_t)picked;
+    printf("[*] Local UDP port: %u\n", (unsigned)s->local_port);
+
+
     char cli_pub[KEY_LEN];
     if (crypto_generate_keypair(s->cli_priv, cli_pub) != 0) return -1;
 
     struct NatPeer host;
-    if (nathole_client_punch(med_ip, med_port, &keys, PORT,
+    if (nathole_client_punch(med_ip, med_port, &keys, s->local_port,
                              cli_pub, strlen(cli_pub), &host) != 0)
         return -1;
 
@@ -61,7 +71,7 @@ int client_connect_bundle(const char *b64) {
     snprintf(endpoint, sizeof(endpoint), "%s:%u", s.host_ip, s.host_port);
     printf("[+] Host WAN: %s | Tunnel IP: %s\n", endpoint, s.assigned_ip);
 
-    if (config_generate_client(CLIENT_CONF, s.cli_priv, PORT, s.srv_pub,
+    if (config_generate_client(CLIENT_CONF, s.cli_priv, s.local_port, s.srv_pub,
                                s.assigned_ip, endpoint, &s.params) != 0)
         return -1;
 
@@ -77,7 +87,7 @@ int client_prepare_android(const char *b64, struct AndroidTunnelConfig *out_cfg)
     struct ClientSession s;
     if (client_negotiate(b64, &s) != 0) return -1;
 
-    return config_build_android_uapi(s.cli_priv, PORT, s.srv_pub,
+    return config_build_android_uapi(s.cli_priv, s.local_port, s.srv_pub,
                                      s.assigned_ip, s.host_ip, s.host_port,
                                      &s.params, out_cfg);
 }
