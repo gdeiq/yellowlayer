@@ -35,7 +35,7 @@ static int client_negotiate(const char *b64, struct ClientSession *s) {
     }
     printf("[*] Mediator %s:%d\n", med_ip, med_port);
 
- int picked = os_find_free_udp_port(PORT, AWG_LOCAL_PORT, CONTROL_PORT);
+ int picked = os_find_free_udp_port(0, AWG_LOCAL_PORT, CONTROL_PORT);
     if (picked <= 0) {
         fprintf(stderr, "[!] Failed to find a free local UDP port.\n");
         return -1;
