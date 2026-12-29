@@ -1,28 +1,7 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "client.h"
-#include "bundle.h"
-#include "common.h"
-#include "control.h"
-#include "crypto.h"
-#include "nathole/nathole.h"
-#include "platform/os.h"
-#include <arpa/inet.h>
-#include <stdio.h>
-#include <string.h>
-#include <time.h>
 
-struct ClientSession {
-    char             cli_priv[KEY_LEN];
-    char             srv_pub[KEY_LEN];
-    char             assigned_ip[32];
-    char             host_ip[INET_ADDRSTRLEN];
-    uint16_t         host_port;
-    uint16_t         local_port;
-    struct AwgParams params;
-};
 
-static int client_negotiate(const char *b64, struct ClientSession *s) {
+int client_negotiate(const char *b64, struct ClientSession *s) {
     char med_ip[64];
     int  med_port = 0;
     struct SigKeys keys;
@@ -35,7 +14,7 @@ static int client_negotiate(const char *b64, struct ClientSession *s) {
     }
     printf("[*] Mediator %s:%d\n", med_ip, med_port);
 
- int picked = os_find_free_udp_port(PORT, AWG_LOCAL_PORT, CONTROL_PORT);
+ int picked = os_find_free_udp_port(0, AWG_LOCAL_PORT, CONTROL_PORT);
     if (picked <= 0) {
         fprintf(stderr, "[!] Failed to find a free local UDP port.\n");
         return -1;

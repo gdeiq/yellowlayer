@@ -2,6 +2,12 @@
 #define CONTROL_H
 
 #include <stdint.h>
+#include "crypto.h"
+#include "nathole/nathole.h"
+#include <arpa/inet.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #define MSG_DISCONNECT 4
 #define MSG_KEEPALIVE  0x20

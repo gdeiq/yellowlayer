@@ -9,6 +9,7 @@
 #include "host.h"
 #include "mediator.h"
 #include "platform/os.h"
+#include "multihop.h"
 
 #include <errno.h>
 #include <getopt.h>
@@ -131,6 +132,11 @@ static int cmd_client(int argc, char *argv[]) {
         print_usage();
         return 0;
     }
+      size_t len = argc == 2 ? strlen(argv[1]) : 0;
+    if (argc > 2 ||
+        (argc == 2 && (argv[1][0] == '@' ||
+                       (len > 5 && strcmp(argv[1] + len - 5, ".conf") == 0))))
+        return multihop_run(argc - 1, argv + 1, &running) == 0 ? 0 : 1;
 
     if (argc != 2) {
         fprintf(stderr, "[!] Usage: yl client <BUNDLE>\n");

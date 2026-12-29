@@ -3,11 +3,27 @@
 
 #include "protocols/amneziawg/awg_params.h"
 #include <stdint.h>
+#include "bundle.h"
+#include "crypto.h"
+#include "platform/os.h"
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <unistd.h>
+
 
 struct AndroidTunnelConfig {
     char assigned_ip[32];
     char uapi_config[1024];
 };
+
+typedef struct {
+    char traffic_limit[64];
+    char speed_limit[64];
+} node_cfg_t;
+
+int node_cfg(const char *path, const char *action, const char *iface, node_cfg_t *cfg);
 
 int config_rand_keepalive(int lo, int hi);
 

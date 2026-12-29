@@ -1,26 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "host.h"
-#include "protocols/amneziawg/awg_params.h"
-#include "bundle.h"
-#include "config.h"
-#include "control.h"
-#include "common.h"
-#include "crypto.h"
-#include "mux.h"
-#include "nathole/nathole.h"
-#include "platform/os.h"
-#include <errno.h>
-#include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <time.h>
-#include <unistd.h>
-
-#define PEER_INIT_TIMEOUT_SEC 90
-#define PEER_IDLE_TIMEOUT_SEC 300
 
 _Static_assert(MAX_PEERS == MUX_MAX_PEERS, "MAX_PEERS must match MUX_MAX_PEERS");
 
@@ -30,6 +8,63 @@ struct HostPeer {
     uint8_t ip_last_octet;
     time_t  added_at;
 };
+
+#define STATE_MAGIC "YLS1"
+
+struct HostState {
+    char             magic[4];
+    char             srv_priv[KEY_LEN];
+    uint8_t          kh[SIG_KEY_LEN];
+    struct AwgParams params;
+};
+
+static int host_state_save(const char *path, const struct HostState *st) {
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    unlink(tmp);
+
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return -1;
+    int ok = write(fd, st, sizeof(*st)) == (ssize_t)sizeof(*st) && fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static int host_state_load(const char *path, struct HostState *st) {
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        uint8_t buf[sizeof(*st) + 1];
+        ssize_t n = read(fd, buf, sizeof(buf));
+        close(fd);
+        if (n != (ssize_t)sizeof(*st) || memcmp(buf, STATE_MAGIC, 4) != 0) {
+            fprintf(stderr, "[!] %s is damaged. Delete it to create a new bundle.\n", path);
+            return -1;
+        }
+        memcpy(st, buf, sizeof(*st));
+        st->srv_priv[KEY_LEN - 1] = '\0';
+        return 0;
+    }
+    if (errno != ENOENT) {
+        perror(path);
+        return -1;
+    }
+
+    char pub[KEY_LEN];
+    memset(st, 0, sizeof(*st));
+    memcpy(st->magic, STATE_MAGIC, 4);
+    if (crypto_generate_keypair(st->srv_priv, pub) != 0) return -1;
+    if (crypto_random_bytes(st->kh, sizeof(st->kh)) != 0) return -1;
+    awg_params_generate(&st->params);
+    if (host_state_save(path, st) != 0) {
+        perror(path);
+        return -1;
+    }
+    return 0;
+}
 
 static int alloc_peer_slot(const struct HostPeer *peers) {
     int start = (int)(crypto_rand_u32() % MAX_PEERS);
@@ -185,23 +220,27 @@ int host_run(const char *med_ip, int med_port,
     char srv_priv[KEY_LEN], srv_pub[KEY_LEN];
     struct SigKeys keys;
     int km_default = 0;
+    node_cfg_t ncfg = {0};
 
-    if (crypto_generate_keypair(srv_priv, srv_pub) != 0) return -1;
+struct HostState st;
+if (host_state_load(HOST_STATE, &st) != 0) return -1;
+snprintf(srv_priv, sizeof(srv_priv), "%s", st.srv_priv);
+if (crypto_public_from_private(srv_priv, srv_pub) != 0) return -1;
 
     if (sig_load_mediator_key(keys.km, &km_default) != 0) {
         fprintf(stderr, "[!] %s must be exactly 64 hex characters.\n", SIG_ENV_KEY);
         return -1;
     }
-    if (crypto_random_bytes(keys.kh, sizeof(keys.kh)) != 0) return -1;
+memcpy(keys.kh, st.kh, sizeof(keys.kh));
     if (km_default)
         fprintf(stderr, "[!] Using the built-in mediator key (it is public). "
                         "For a private mediator set %s (64 hex) here and on the mediator.\n",
                 SIG_ENV_KEY);
 
-    struct AwgParams srv_params;
-    awg_params_generate(&srv_params);
+  struct AwgParams srv_params = st.params;  
 
     os_tunnel_down(HOST_CONF);
+    node_cfg("node.cfg", "PostDown", HOST_IF, &ncfg);
 
     int awg_local_port = os_find_free_udp_port(AWG_LOCAL_PORT, PORT, CONTROL_PORT);
     if (awg_local_port <= 0) {
@@ -236,6 +275,7 @@ int host_run(const char *med_ip, int med_port,
         free(mux);
         return -1;
     }
+    node_cfg("node.cfg", "PostUp", HOST_IF, &ncfg);
 
     struct NatHost nh;
     if (nathole_host_init(&nh, mux_ext_fd(mux), med_ip, med_port, &keys, PORT) != 0) {
@@ -258,6 +298,29 @@ int host_run(const char *med_ip, int med_port,
 
     time_t last_gc = time(NULL);
 
+unsigned long long traffic_max = 0;
+    if (ncfg.traffic_limit[0] && strcmp(ncfg.traffic_limit, "all") != 0) {
+        char *end = NULL;
+        traffic_max = strtoull(ncfg.traffic_limit, &end, 10);
+        if (end && *end) {
+            switch (toupper((unsigned char)*end)) {
+                case 'K': traffic_max *= 1024ULL; break;
+                case 'M': traffic_max *= 1024ULL * 1024ULL; break;
+                case 'G': traffic_max *= 1024ULL * 1024ULL * 1024ULL; break;
+                case 'T': traffic_max *= 1024ULL * 1024ULL * 1024ULL * 1024ULL; break;
+            }
+        }
+    }
+    time_t last_traffic_check = 0;
+
+    unsigned long long used_before = 0, used = 0;
+    FILE *sf = fopen("./traffic.state", "r");
+    if (sf) {
+        if (fscanf(sf, "%llu", &used_before) != 1) used_before = 0;
+        fclose(sf);
+    }
+    used = used_before;
+
     while (*running) {
         time_t now = time(NULL);
         nathole_host_tick(&nh);
@@ -276,6 +339,28 @@ int host_run(const char *med_ip, int med_port,
         slot_map[base] = -1;
         base++;
 
+        if (traffic_max > 0 && now != last_traffic_check) {
+            last_traffic_check = now;
+            unsigned long long rx = 0, tx = 0;
+            char p[256];
+            FILE *tf;
+            snprintf(p, sizeof(p), "/sys/class/net/%s/statistics/rx_bytes", HOST_IF);
+            if ((tf = fopen(p, "r"))) { if (fscanf(tf, "%llu", &rx) != 1) rx = 0; fclose(tf); }
+            snprintf(p, sizeof(p), "/sys/class/net/%s/statistics/tx_bytes", HOST_IF);
+            if ((tf = fopen(p, "r"))) { if (fscanf(tf, "%llu", &tx) != 1) tx = 0; fclose(tf); }
+
+            if (used_before + rx + tx > used) used = used_before + rx + tx;
+            if (now % 10 == 0 && (sf = fopen("./traffic.state", "w"))) {
+                fprintf(sf, "%llu\n", used);
+                fclose(sf);
+            }
+
+            if (used >= traffic_max) {
+                printf("[!] Traffic limit reached (%s), shutting down.\n", ncfg.traffic_limit);
+                *running = 0;
+                break;
+            }
+        }
         int ctrl_idx = -1;
         if (ctrl_sock >= 0) {
             ctrl_idx = base;
@@ -309,11 +394,17 @@ int host_run(const char *med_ip, int med_port,
         }
     }
 
+    if (traffic_max > 0 && (sf = fopen("./traffic.state", "w"))) {
+        fprintf(sf, "%llu\n", used);
+        fclose(sf);
+    }
+
     host_notify_shutdown(peers);
     if (ctrl_sock >= 0) close(ctrl_sock);
     nathole_host_close(&nh);
     mux_close(mux);
     free(mux);
     os_tunnel_down(HOST_CONF);
+    node_cfg("node.cfg", "PostDown", HOST_IF, &ncfg);
     return 0;
 }

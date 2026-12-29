@@ -1,12 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "mux.h"
-#include "nathole/nathole.h"
-#include <arpa/inet.h>
-#include <errno.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 int mux_init(struct HostMux *m, int ext_port, int awg_local_port,
              const struct AwgParams *params) {

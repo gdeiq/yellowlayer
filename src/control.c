@@ -1,10 +1,4 @@
 #include "control.h"
-#include "crypto.h"
-#include "nathole/nathole.h"
-#include <arpa/inet.h>
-#include <stdio.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 int control_create_socket(int control_port) {
     int s = nathole_make_udp(control_port, 0);

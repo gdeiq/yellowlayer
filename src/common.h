@@ -11,5 +11,6 @@
 #define HOST_IF     "awg0-server"
 #define HOST_CONF   "./awg0-server.conf"
 #define CLIENT_CONF "./awg0.conf"
+#define HOST_STATE  "./host.state"
 
 #endif

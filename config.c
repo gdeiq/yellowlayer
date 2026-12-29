@@ -1,9 +1,95 @@
 #include "config.h"
-#include "bundle.h"
-#include "crypto.h"
-#include "platform/os.h"
-#include <stdio.h>
-#include <string.h>
+
+int node_cfg(const char *path, const char *action, const char *iface, node_cfg_t *cfg) {
+    cfg->speed_limit[0] = '\0';
+
+    char fullpath[4096];
+    if (!strchr(path, '/')) {
+        ssize_t n = readlink("/proc/self/exe", fullpath, sizeof(fullpath) - 1);
+        if (n > 0) {
+            fullpath[n] = '\0';
+            char *slash = strrchr(fullpath, '/');
+            size_t plen = strlen(path);
+            if (slash && (size_t)(slash + 1 - fullpath) + plen < sizeof(fullpath)) {
+                memcpy(slash + 1, path, plen + 1);
+                path = fullpath;
+            }
+        }
+    }
+
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        perror(path);
+        return -1;
+    }
+
+    char line[2048];
+    while (fgets(line, sizeof(line), f)) {
+        char *key = line;
+        while (isspace((unsigned char)*key)) key++;
+
+        char *eq = strchr(key, '=');
+        if (!eq || *key == '#') continue;
+
+        *eq = '\0';
+        char *end = eq;
+        while (end > key && isspace((unsigned char)end[-1])) *--end = '\0';
+
+        char *val = eq + 1;
+        while (isspace((unsigned char)*val)) val++;
+        end = val + strlen(val);
+        while (end > val && isspace((unsigned char)end[-1])) *--end = '\0';
+
+        if (strcmp(key, "traffic_limit") == 0) {
+            snprintf(cfg->traffic_limit, sizeof(cfg->traffic_limit), "%s", val);
+        } else if (strcmp(key, "speed_limit") == 0) {
+            snprintf(cfg->speed_limit, sizeof(cfg->speed_limit), "%s", val);
+        } else if (strcmp(key, action) == 0) {
+            char cmd[4096], *d = cmd;
+            for (const char *s = val; *s; ) {
+                if (s[0] == '%' && s[1] == 'i') {
+                    d += sprintf(d, "%s", iface);
+                    s += 2;
+                } else {
+                    *d++ = *s++;
+                }
+            }
+            *d = '\0';
+            if (system(cmd) != 0) {
+                fprintf(stderr, "cmd failed: %s\n", cmd);
+            }
+        }
+    }
+
+    fclose(f);
+
+    char tc_cmd[1024];
+    if (strcmp(action, "PostDown") == 0 || strcmp(cfg->speed_limit, "all") == 0) {
+        snprintf(tc_cmd, sizeof(tc_cmd),
+            "tc qdisc del dev %s root 2>/dev/null; "
+            "tc qdisc del dev %s ingress 2>/dev/null; "
+            "tc qdisc del dev ifb0 root 2>/dev/null",
+            iface, iface);
+        if (system(tc_cmd) < 0) {}
+    } else if (strcmp(action, "PostUp") == 0 && cfg->speed_limit[0]) {
+        snprintf(tc_cmd, sizeof(tc_cmd),
+            "tc qdisc del dev %s clsact 2>/dev/null; "
+            "tc qdisc del dev %s ingress 2>/dev/null; "
+            "tc qdisc replace dev %s root tbf rate %s burst 64k latency 100ms && "
+            "modprobe ifb numifbs=1 && "
+            "ip link set dev ifb0 up && "
+            "tc qdisc add dev %s handle ffff: ingress && "
+            "tc filter add dev %s parent ffff: protocol all matchall action mirred egress redirect dev ifb0 && "
+            "tc qdisc replace dev ifb0 root tbf rate %s burst 64k latency 100ms",
+            iface, iface, iface, cfg->speed_limit, iface, iface, cfg->speed_limit);
+        if (system(tc_cmd) != 0) {
+            fprintf(stderr, "tc failed\n");
+        }
+    }
+
+    return 0;
+}
+
 
 int config_rand_keepalive(int lo, int hi) {
     return (int)crypto_rand_range((uint32_t)lo, (uint32_t)hi);
@@ -51,7 +137,6 @@ int config_generate_host(const char *conf_path, const char *srv_priv,
             "PrivateKey = %s\n",
             listen_port, srv_priv);
     awg_params_write(f, params);
-    os_write_host_nat(f, iface, control_port);
 
     if (cli_pub && cli_pub[0] && cli_ip && cli_ip[0]) {
         if (strchr(cli_ip, ':') != NULL) {

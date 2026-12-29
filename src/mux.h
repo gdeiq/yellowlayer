@@ -1,11 +1,19 @@
 #ifndef MUX_H
 #define MUX_H
+#define _POSIX_C_SOURCE 200809L
 
 #include "protocols/amneziawg/awg_params.h"
 #include <netinet/in.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "nathole/nathole.h"
+#include <arpa/inet.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 
 #define MUX_MAX_PEERS 248
 

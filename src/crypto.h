@@ -13,5 +13,5 @@ int      crypto_generate_keypair(char *privkey, char *pubkey);
 void     crypto_b64_to_hex(const char *b64, char *hex, size_t hex_len);
 size_t   crypto_b64_encode(const uint8_t *in, size_t len, char *out, size_t out_len);
 int      crypto_b64_decode(const char *b64, uint8_t *out, size_t max_out, size_t *out_len);
-
+int      crypto_public_from_private(const char *privkey, char *pubkey);
 #endif

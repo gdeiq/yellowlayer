@@ -20,6 +20,7 @@ SRCS := \
 	nathole/nathole.c \
 	nathole/sigproto.c \
 	platform/os.c \
+	src/multihop.c \
 	protocols/amneziawg/awg_params.c
 
 HDRS := $(wildcard *.h src/*.h mediator/*.h nathole/*.h platform/*.h \

@@ -213,6 +213,15 @@ int crypto_generate_keypair(char *privkey, char *pubkey) {
     return 0;
 }
 
+int crypto_public_from_private(const char *privkey, char *pubkey) {
+    uint8_t priv[32], pub[32];
+    size_t n = 0;
+    if (crypto_b64_decode(privkey, priv, sizeof(priv), &n) != 0 || n != 32) return -1;
+    x25519_base(pub, priv);
+    b64_encode(pub, sizeof(pub), pubkey);
+    return 0;
+}
+
 void crypto_b64_to_hex(const char *b64, char *hex, size_t hex_len) {
     if (!b64 || !hex || hex_len == 0) return;
 
